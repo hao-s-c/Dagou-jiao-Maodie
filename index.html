@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>耄耋 vs 大狗 · 方块小地图 MVP</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #0d1117; height: 100%;
+    font-family: "Consolas", "Courier New", monospace; color: #eee; user-select: none; }
+  canvas { display: block; }
+  #scene { position: fixed; inset: 0; touch-action: none; }   /* 手机上滑动转镜头不被浏览器当成滚动 */
+  .panel { background: rgba(12,16,22,.72); border: 2px solid #3a4a5a; padding: 6px 8px;
+    font-size: 12px; line-height: 1.5; }
+  /* 顶部预警横幅 */
+  #banner { position: fixed; top: 0; left: 0; right: 0; text-align: center; padding: 6px 8px;
+    font-size: 14px; font-weight: bold; letter-spacing: .5px; z-index: 20; }
+  #banner.hide { display: none; }
+  #banner.warn { background: rgba(150,90,0,.92); color: #ffe9a8; border-bottom: 3px solid #ffb300; }
+  #banner.active { background: rgba(160,0,0,.92); color: #fff; border-bottom: 3px solid #ff4d4d;
+    animation: pulse 1s infinite alternate; }
+  @keyframes pulse { from { filter: brightness(1); } to { filter: brightness(1.35); } }
+  /* 小地图 */
+  #minimapWrap { position: fixed; top: 34px; left: 8px; z-index: 15; padding: 3px; background: rgba(8,12,16,.8);
+    border: 2px solid #55677a; }
+  #minimap { display: block; image-rendering: pixelated; }
+  #mmLabel { font-size: 10px; color: #9fb3c8; text-align: center; }
+  /* 左下状态 */
+  #panel { position: fixed; left: 8px; bottom: 8px; z-index: 15; min-width: 240px; max-width: 46vw; }
+  #hpBar { height: 12px; background: #222; border: 2px solid #444; margin: 3px 0; }
+  #hpFill { height: 100%; width: 100%; background: #4dd44d; transition: width .1s linear; }
+  /* 右侧信号 */
+  #signals { position: fixed; right: 8px; top: 40px; z-index: 15; text-align: right; }
+  .sig { margin-bottom: 4px; padding: 4px 7px; font-size: 12px; border: 2px solid; background: rgba(10,14,20,.75); }
+  .sig.scent { border-color: #ffe14d; color: #ffe14d; }
+  .sig.assist { border-color: #c06bff; color: #dcb6ff; }
+  .sig.eat { border-color: #38d6e0; color: #9ff0f6; }
+  /* 日志 */
+  #log { position: fixed; right: 8px; bottom: 8px; z-index: 15; max-width: 44vw; text-align: right; }
+  .logline { font-size: 11px; color: #b8c6d4; background: rgba(10,14,20,.6); padding: 1px 5px;
+    border-left: 3px solid #4a5b6b; margin-top: 2px; }
+  /* 吃进度 */
+  #eatWrap { position: fixed; left: 50%; transform: translateX(-50%); bottom: 76px; width: 300px;
+    z-index: 16; display: none; text-align: center; }
+  #eatBar { height: 14px; background: #222; border: 2px solid #ffd23f; }
+  #eatFill { height: 100%; width: 0%; background: #ffd23f; }
+  #eatText { font-size: 12px; color: #ffe89a; margin-top: 2px; }
+  #hint { position: fixed; left: 50%; transform: translateX(-50%); bottom: 24px; z-index: 15;
+    font-size: 11px; color: #8fa3b8; background: rgba(10,14,20,.6); padding: 3px 8px; }
+  /* 选边 / 结算 */
+  .overlay { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; background: rgba(6,10,16,.94); text-align: center; padding: 20px; }
+  .overlay h1 { font-size: 26px; margin: 4px 0 2px; color: #ffd85e; letter-spacing: 2px; }
+  .overlay h2 { font-size: 14px; margin: 0 0 14px; color: #92a7bb; font-weight: normal; }
+  .btnrow { display: flex; gap: 14px; margin: 10px 0; flex-wrap: wrap; justify-content: center; }
+  button { font-family: inherit; font-size: 15px; padding: 12px 20px; cursor: pointer; color: #fff;
+    background: #26364a; border: 3px solid #4e7699; border-radius: 0; min-width: 150px; }
+  button:hover { background: #35506e; }
+  button.cat { border-color: #e8a044; background: #4a3018; }
+  button.dog { border-color: #7fd4ff; background: #16324a; }
+  input[type=number] { font-family: inherit; font-size: 13px; padding: 6px; width: 130px; background: #121a24;
+    color: #fff; border: 2px solid #4e7699; text-align: center; }
+  .small { font-size: 12px; color: #7b8fa3; max-width: 620px; line-height: 1.7; }
+  .hide { display: none !important; }
+  #fps { position: fixed; right: 8px; bottom: 0; font-size: 10px; color: #5a6c7e; z-index: 15; }
+  /* ---- 触屏虚拟控件 (只在 body.touchOn 显示) ---- */
+  #touchUI { display: none; }
+  body.touchOn #touchUI { display: block; }
+  body.touchOn #hint { display: none; }
+  .stick { position: fixed; left: 20px; bottom: 24px; width: 116px; height: 116px; border-radius: 50%;
+    background: rgba(10,16,24,.42); border: 3px solid rgba(130,165,200,.6); z-index: 25;
+    touch-action: none; }
+  .stick.active { border-color: rgba(255,225,90,.85); background: rgba(20,30,42,.55); }
+  .knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px;
+    border-radius: 50%; background: rgba(180,210,240,.55); border: 3px solid rgba(230,245,255,.85); }
+  .touchBtns { position: fixed; right: 16px; bottom: 18px; width: 176px; height: 176px; z-index: 25; }
+  .tbtn { position: absolute; width: 62px; height: 62px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: bold; color: #f2f8ff; letter-spacing: 1px;
+    background: rgba(22,34,48,.62); border: 3px solid rgba(120,160,200,.75);
+    box-shadow: 0 0 0 2px rgba(0,0,0,.25) inset; touch-action: none; }
+  .tbtn.down { background: rgba(90,140,190,.9); border-color: #ffe15a; color: #fff; }
+  .tbtn.atk { right: 0; bottom: 0; width: 70px; height: 70px; border-color: #e8a044; background: rgba(70,42,18,.72); }
+  .tbtn.spc { right: 74px; bottom: 26px; border-color: #e85d5d; background: rgba(70,22,22,.72); }
+  .tbtn.jmp { right: 6px; bottom: 78px; border-color: #6fd4ff; background: rgba(18,48,70,.72); }
+  .tbtn.eat { right: 80px; bottom: 100px; width: 54px; height: 54px; font-size: 12px;
+    border-color: #ffd23f; background: rgba(60,48,10,.72); }
+  @media (max-width: 720px) {
+    #panel { font-size: 11px; min-width: 0; max-width: 60vw; }
+    #banner { font-size: 12px; }
+    #signals { top: 32px; font-size: 11px; }
+    #log { max-width: 58vw; }
+    #eatWrap { width: 220px; bottom: 96px; }
+    #hint { font-size: 10px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="banner" class="hide"></div>
+
+<div id="minimapWrap">
+  <canvas id="minimap" width="168" height="168"></canvas>
+  <div id="mmLabel">小地图</div>
+</div>
+
+<div id="signals"></div>
+
+<div id="panel" class="panel">
+  <div id="hpText">HP</div>
+  <div id="hpBar"><div id="hpFill"></div></div>
+  <div id="formText"></div>
+  <div id="cdText"></div>
+  <div id="statsText"></div>
+</div>
+
+<div id="log"></div>
+
+<div id="eatWrap">
+  <div id="eatBar"><div id="eatFill"></div></div>
+  <div id="eatText"></div>
+</div>
+
+<div id="hint">WASD 移动 · <b>空格</b> 跳 · <b>鼠标左键/J</b> 攻击 · <b>鼠标右键/K</b> 哈气·气味搜索 · <b>L</b> 合并同类项 · 拖动转视角 · 滚轮缩放 · V 俯视 · T 切换触屏控件</div>
+<div id="fps"></div>
+
+<div id="start" class="overlay">
+  <h1>耄耋 vs 大狗</h1>
+  <h2>Minecraft 方块风随机小地图 · 非对称对抗 MVP</h2>
+  <div class="btnrow">
+    <button id="btnCat" class="cat">玩 耄耋<div style="font-size:11px;color:#9fb3c8">随机投放 N 只一阶段，各自为战</div></button>
+    <button id="btnDog" class="dog">玩 大 狗<div style="font-size:11px;color:#9fb3c8">团队协作，无友伤，可求援</div></button>
+  </div>
+  <div style="margin:10px 0">
+    地图种子（留空 = 随机）<input id="seedInput" type="number" placeholder="随机">
+  </div>
+  <div class="small">
+    胜利条件：<b>耄耋</b> = 成为唯一存活耄耋且大狗全灭；<b>大狗</b> = 所有耄耋死亡。<br>
+    键鼠：<b>WASD</b> 移动 · <b>空格</b> 跳 · <b>鼠标左键/J</b> 攻击 · <b>鼠标右键/K</b> 哈气·气味搜索 · <b>L</b> 合并同类项。<br>
+    移动端：左下摇杆移动 · 右下 攻击/哈气/跳/合并 按钮 · 右侧滑动转镜头（?touch=1 可强制显示）。<br>
+    v2 手感：走路不能自动爬台阶（0.5m 台阶必须跳）· 坠落 4 格起受伤 / 8 格摔死 · 进化后移速逐级 -12%。<br>
+    耄耋：20 血 / 攻 2 / 速 5，形态 哈基米→哈猞猁→哈基虎；K=哈气（0.5s，打断吃与跳）。<br>
+    大狗：50 血 / 攻 5 / 速 7，K=气味搜索；只受耄耋攻击伤害，淋雨/洪水不掉血。<br>
+    L 键：耄耋=合并同类项（吃倒下的耄耋，进化），大狗=大狗嚼（吃任意尸体，只回血），均耗时 10s。
+  </div>
+</div>
+
+<div id="over" class="overlay hide">
+  <h1 id="overTitle"></h1>
+  <h2 id="overReason"></h2>
+  <div class="btnrow">
+    <button id="btnAgain">同一张地图再来一局</button>
+    <button id="btnNew">换随机地图</button>
+  </div>
+</div>
+
+<div id="err" style="position:fixed;left:0;right:0;bottom:0;color:#ff6b6b;font:12px monospace;
+  z-index:99;background:rgba(0,0,0,.75);display:none;padding:2px 5px"></div>
+<script>
+window.addEventListener('error', function (e) {
+  var d = document.getElementById('err');
+  d.style.display = 'block';
+  d.textContent += '[ERR] ' + e.message + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ' ';
+  document.title = 'ERROR';
+});
+</script>
+<script src="js/three.min.js"></script>
+<script src="assets/heads/heads_data.js"></script>
+<script src="js/config.js"></script>
+<script src="js/mapgen.js"></script>
+<script src="js/assets.js"></script>
+<script src="js/core.js"></script>
+<script src="js/fx.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,242 @@
+RESULT pass=234 fail=0
+--- seed 12345 size 160m N=320 buildings=54 relief=8.00m maxStep=1.50 terr=[1.0,9.0]
+PASS seed12345 地图尺寸 120~200m
+PASS seed12345 0.5m 方格
+PASS seed12345 相邻高差 ≤ maxStepCells (3格=1.5m)
+PASS seed12345 地形含 ≥2格陡坎/高台 (v2: 走路需跳)
+PASS seed12345 缓坡走廊沿中心线 ≤1格坡度 (可绕行)
+PASS seed12345 地形有起伏 (草地起伏≥2.5m)
+PASS seed12345 不是全平 (有高差格占比≥28%)
+PASS seed12345 有缓坡走廊 (高→低 落差≥2m, 长≥60格)
+PASS seed12345 有建筑
+PASS seed12345 有出生点
+PASS seed12345 道路平且连续
+PASS seed12345 边界围墙落地连续
+PASS seed12345 无浮空方块
+PASS seed12345 建筑墙体/门洞/地面/屋顶连接正确
+PASS seed12345 建筑内部可从外部进入
+PASS seed12345 带结构件的建筑内部仍处处可达
+PASS seed12345 有柱子/隔断/箱子三类结构件
+PASS seed12345 可行走区域连通 (>90%)
+--- seed 777 size 148m N=296 buildings=52 relief=7.00m maxStep=1.50 terr=[1.5,8.5]
+PASS seed777 地图尺寸 120~200m
+PASS seed777 0.5m 方格
+PASS seed777 相邻高差 ≤ maxStepCells (3格=1.5m)
+PASS seed777 地形含 ≥2格陡坎/高台 (v2: 走路需跳)
+PASS seed777 缓坡走廊沿中心线 ≤1格坡度 (可绕行)
+PASS seed777 地形有起伏 (草地起伏≥2.5m)
+PASS seed777 不是全平 (有高差格占比≥28%)
+PASS seed777 有缓坡走廊 (高→低 落差≥2m, 长≥60格)
+PASS seed777 有建筑
+PASS seed777 有出生点
+PASS seed777 道路平且连续
+PASS seed777 边界围墙落地连续
+PASS seed777 无浮空方块
+PASS seed777 建筑墙体/门洞/地面/屋顶连接正确
+PASS seed777 建筑内部可从外部进入
+PASS seed777 带结构件的建筑内部仍处处可达
+PASS seed777 有柱子/隔断/箱子三类结构件
+PASS seed777 可行走区域连通 (>90%)
+--- seed 20240808 size 146m N=292 buildings=53 relief=6.00m maxStep=1.50 terr=[2.0,8.0]
+PASS seed20240808 地图尺寸 120~200m
+PASS seed20240808 0.5m 方格
+PASS seed20240808 相邻高差 ≤ maxStepCells (3格=1.5m)
+PASS seed20240808 地形含 ≥2格陡坎/高台 (v2: 走路需跳)
+PASS seed20240808 缓坡走廊沿中心线 ≤1格坡度 (可绕行)
+PASS seed20240808 地形有起伏 (草地起伏≥2.5m)
+PASS seed20240808 不是全平 (有高差格占比≥28%)
+PASS seed20240808 有缓坡走廊 (高→低 落差≥2m, 长≥60格)
+PASS seed20240808 有建筑
+PASS seed20240808 有出生点
+PASS seed20240808 道路平且连续
+PASS seed20240808 边界围墙落地连续
+PASS seed20240808 无浮空方块
+PASS seed20240808 建筑墙体/门洞/地面/屋顶连接正确
+PASS seed20240808 建筑内部可从外部进入
+PASS seed20240808 带结构件的建筑内部仍处处可达
+PASS seed20240808 有柱子/隔断/箱子三类结构件
+PASS seed20240808 可行走区域连通 (>90%)
+--- seed 99999 size 160m N=320 buildings=53 relief=7.50m maxStep=1.50 terr=[1.0,8.5]
+PASS seed99999 地图尺寸 120~200m
+PASS seed99999 0.5m 方格
+PASS seed99999 相邻高差 ≤ maxStepCells (3格=1.5m)
+PASS seed99999 地形含 ≥2格陡坎/高台 (v2: 走路需跳)
+PASS seed99999 缓坡走廊沿中心线 ≤1格坡度 (可绕行)
+PASS seed99999 地形有起伏 (草地起伏≥2.5m)
+PASS seed99999 不是全平 (有高差格占比≥28%)
+PASS seed99999 有缓坡走廊 (高→低 落差≥2m, 长≥60格)
+PASS seed99999 有建筑
+PASS seed99999 有出生点
+PASS seed99999 道路平且连续
+PASS seed99999 边界围墙落地连续
+PASS seed99999 无浮空方块
+PASS seed99999 建筑墙体/门洞/地面/屋顶连接正确
+PASS seed99999 建筑内部可从外部进入
+PASS seed99999 带结构件的建筑内部仍处处可达
+PASS seed99999 有柱子/隔断/箱子三类结构件
+PASS seed99999 可行走区域连通 (>90%)
+--- seed 424242 size 126m N=252 buildings=44 relief=8.00m maxStep=1.50 terr=[1.0,9.0]
+PASS seed424242 地图尺寸 120~200m
+PASS seed424242 0.5m 方格
+PASS seed424242 相邻高差 ≤ maxStepCells (3格=1.5m)
+PASS seed424242 地形含 ≥2格陡坎/高台 (v2: 走路需跳)
+PASS seed424242 缓坡走廊沿中心线 ≤1格坡度 (可绕行)
+PASS seed424242 地形有起伏 (草地起伏≥2.5m)
+PASS seed424242 不是全平 (有高差格占比≥28%)
+PASS seed424242 有缓坡走廊 (高→低 落差≥2m, 长≥60格)
+PASS seed424242 有建筑
+PASS seed424242 有出生点
+PASS seed424242 道路平且连续
+PASS seed424242 边界围墙落地连续
+PASS seed424242 无浮空方块
+PASS seed424242 建筑墙体/门洞/地面/屋顶连接正确
+PASS seed424242 建筑内部可从外部进入
+PASS seed424242 带结构件的建筑内部仍处处可达
+PASS seed424242 有柱子/隔断/箱子三类结构件
+PASS seed424242 可行走区域连通 (>90%)
+freeSpot 25.75,-74.25
+PASS 尸体 hpBeforeLastHit 记录
+PASS L 开始合并
+PASS 哈气打断合并
+PASS 打断后进度倒退 1s
+PASS 进度可累计 (再次 L 从 4s 恢复)
+PASS 吃/合并中被打不打断
+PASS 吃/合并中被打掉血
+PASS 合并期间不能动
+PASS 合并期间不能攻击
+PASS 合并完成进化到哈猞猁
+PASS 进化后 血/攻/体积 翻倍, 跳高设计值翻倍
+PASS 进化后移速下调 (每级 ×0.88)
+PASS 进化后可达跳高翻倍 (仍按原规则)
+PASS 合并完成回血 = 最后一击前剩余血量
+PASS 尸体被吃掉后移除
+PASS 哈基虎封顶: 不再进化
+PASS 哈基虎封顶: 只回血
+PASS 击杀可进化 (哈基米→哈猞猁)
+PASS 击杀进化后数值翻倍, 移速下调
+PASS 大狗击杀不进化
+PASS 吃低 1 级: 经验折算 1/2
+PASS 两次 1/2 经验后进化
+PASS 大狗可吃倒下耄耋
+PASS 大狗嚼回血 = 最后一击前剩余血量
+PASS 大狗不进化
+PASS 大狗可吃倒下的大狗
+PASS 吃队友尸体只回血不升级
+PASS 耄耋只能吃倒下的耄耋
+PASS 哈气打断 等级+1 的跳
+PASS 哈气不能打断 等级+2 的跳
+PASS 哈气时长 0.5s
+PASS 大狗无友伤
+PASS 大狗能打耄耋
+PASS 摔落 3 格无伤 (< safeCells)
+PASS 摔落 5 格受伤 (4~8 格按比例)
+PASS 摔落伤害比例正确 (每格 25%)
+PASS 摔落 7 格掉 75% 血
+PASS 摔落 8 格直接死
+PASS 大狗摔落 6 格掉 50% 血
+PASS 出生即站地, 不会出生即摔死
+PASS 跳跃垂向初速 = sqrt(2*g*设计跳高) * velScale (v2 砍半)
+PASS velScale = 0.5 (垂向速度减半)
+PASS 耄耋可达跳高 ∈ (1格, 2格) → 能跳 0.5m 台阶, 跳不上 1.0m
+PASS 大狗可达跳高 = 1.0m (能跳 2 格)
+PASS 跳跃中 WASD 生效
+PASS 降雨伤害耄耋
+PASS 降雨不伤大狗
+PASS 洪水伤害耄耋
+PASS 洪水不伤大狗
+PASS 灾害先给预警 (未激活)
+PASS 洪水预警有方向
+PASS 预警时间到后生效
+PASS 气味搜索显示最近耄耋方向
+PASS 交战时 100m 内大狗收到求援
+PASS 100m 外大狗收不到求援
+PASS 交战求援与气味搜索分开显示
+PASS 吃/合并期间向 100m 内大狗发气味提示
+PASS 耄耋: 还有大狗时不算胜利
+PASS 耄耋: 唯一存活且大狗全灭 → 胜
+PASS 大狗: 还有耄耋时不算胜利
+PASS 大狗: 所有耄耋死亡 → 胜
+PASS 洪水未推进时水面不可见
+PASS 洪水推进后有水深
+PASS 洪水水面在 3D 场景中存在 (visible)
+PASS 洪水水面高度 = 逻辑水位
+PASS 洪水水面覆盖已推进条带 (从西边界起 depth 宽)
+PASS 洪水水面高于地图最高地形 (不会被地面挡住)
+PASS 洪水水面底部低于地图最低地形 (向下填满)
+PASS 洪水水面方向正确 (N)
+PASS 洪水水面方向正确 (S)
+PASS 洪水水面方向正确 (E)
+PASS 洪水前锋描边可见且贴合前锋位置
+PASS 洪水预警带沿入口边界铺开
+PASS Three.js 已加载 (自测可验证渲染对象)
+PASS 血条不是角色子节点 (不会被角色旋转带偏)
+PASS 血条关闭深度测试 (不被墙体遮挡)
+PASS 血条 billboard: 任意镜头角度都正对相机
+PASS 角色材质为独立实例 (红闪不影响他人)
+PASS 初始无红闪
+PASS 命中红闪: emissive 变红 (身+头)
+PASS 命中红闪: 身体底色也偏向红
+PASS 命中红闪不影响其他角色
+PASS 命中红闪结束后恢复 (emissive 与底色)
+PASS 进化后头图切换 (材质仍是同一实例)
+PASS 换阵营后颜色切换
+PASS 攻击生成残影事件
+PASS 残影半径 = 配置攻击范围 (size/2 + reachExtra)
+PASS 残影持续 = CFG.fx.swingDur (0.2s)
+PASS 残影朝向跟随攻击者
+PASS 命中时残影标记 hit
+PASS 命中后目标 hurtT 进入红闪窗口
+PASS 命中伤害生效
+PASS 未命中时残影 hit=false
+PASS 大狗残影半径 = size/2 + dog.reachExtra
+PASS 大狗前摇比耄耋长
+PASS 红闪窗口结束后 hurtT 归零
+PASS 残影事件过期后自动清理 (没有过期项残留)
+PASS 键位: 空格=跳
+PASS 键位: K=哈气/气味搜索
+PASS 键位: J=攻击, L=吃/合并
+PASS 走路上限 stepUp ≤ 0.1m (0.5m 台阶必须跳)
+PASS 走路进不去 +0.5m 的格 (canStand=false)
+PASS 贴地 0.1m 内可以走 (容差)
+PASS 跳到 +0.5m 高度后可越过台阶
+PASS 走路撞 0.5m 台阶被挡住 (位移 0)
+PASS 撞台阶后高度没有被抬高
+PASS 跳到台面高度后可以前进
+PASS 前进后落在更高的台面上
+PASS 进化后移速逐级递减 (3 级)
+PASS 递减幅度为每级 -12%
+PASS 封顶哈基虎移速仍在合理范围 (≥ 哈基米 70%)
+PASS 进化后可达跳高逐级翻倍
+PASS 全部角色移速都乘了 CFG.moveSpeed 倍率
+PASS 新版移速 = 旧版的 60~70%
+PASS 大狗/耄耋 移速比保持 1.3~1.5 (相对平衡)
+PASS 只有一个合并键位 (键位统一)
+PASS eat 输入触发合并同类项 (耄耋)
+PASS 同一个 eat 输入在大狗侧 = 大狗嚼
+PASS 鼠标左键 = 攻击
+PASS 鼠标右键 = 哈气/气味搜索
+PASS attack 输入进入前摇
+PASS special 输入在耄耋侧 = 哈气
+PASS special 输入在大狗侧 = 气味搜索
+PASS 哈气: 动画状态位 hissAnim > 0
+PASS 哈气: 生成黑色声波 fx 事件 (0.28s)
+PASS 哈气: 声波半径 = 影响半径
+PASS 哈气: 约 0.3s 后动画状态位复位
+PASS 合并: 动画状态位 biteAnim > 0
+PASS 合并: 约 0.3s 后啃咬状态位复位 (等待下一个啃咬周期)
+PASS 合并: 状态位复位后仍在吃
+PASS 合并: 啃咬周期到点后再次触发
+PASS 大狗求援: 收到信号的大狗有脉冲状态位
+PASS 大狗气味搜索: 生成扩散环 fx 事件
+PASS ui.js 的 buildControls 可用
+PASS 触屏控件生成 4 个按钮 (攻击/哈气/跳/合并)
+PASS 按钮动作齐全 (≥ 攻击/哈气/跳 三个)
+PASS 触屏摇杆存在
+PASS 点触屏按钮依次触发 attack/special/jump/eat
+PASS 摇杆向右推 → 移动向量 x≈+1, y≈0
+PASS 摇杆向上推 → 移动向量 y≈+1 (前进)
+PASS 松手后摇杆归零
+PASS setTouchMode(true) → body.touchOn
+PASS setTouchMode(false) → 隐藏
+PASS 模拟 30s 无异常
+模拟后: t=30.0 耄耋存活 30 大狗存活 13 尸体 11 玩家hp 4.0 over=null

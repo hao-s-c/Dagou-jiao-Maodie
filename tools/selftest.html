@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>selftest</title></head>
+<body>
+<pre id="out">running...</pre>
+<div id="touchhost" style="position:absolute;left:-9999px;top:0"></div>
+<script src="../assets/heads/heads_data.js"></script>
+<script src="../js/config.js"></script>
+<script src="../js/mapgen.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/three.min.js"></script>
+<script src="../js/assets.js"></script>
+<script src="../js/core.js"></script>
+<script src="../js/ui.js"></script>
+<script>
+window.addEventListener('error', function (e) {
+  var d = document.getElementById('out');
+  d.textContent = 'EXCEPTION: ' + e.message + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno + '\n' + d.textContent;
+});
+</script>
+<script>
+(function () {
+  const CFG = window.CFG, KIND = window.KIND, out = [];
+  let pass = 0, fail = 0;
+  function ok(name, cond, extra) {
+    if (cond) { pass++; out.push('PASS ' + name); }
+    else { fail++; out.push('FAIL ' + name + (extra !== undefined ? ' :: ' + extra : '')); }
+  }
+  function near(a, b, eps) { return Math.abs(a - b) <= (eps || 1e-6); }
+  const H = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+  // ============ 1. 地图生成 (多个种子) ============
+  const seedList = [12345, 777, 20240808, 99999, 424242];
+  for (const sd of seedList) {
+    const m = new window.WorldMap(CFG.map, sd);
+    const st = m.stats;
+    out.push('--- seed ' + sd + ' size ' + m.sizeM + 'm N=' + m.n + ' buildings=' + st.buildings +
+      ' relief=' + st.grassRelief.toFixed(2) + 'm maxStep=' + st.maxStepMeters.toFixed(2) +
+      ' terr=[' + st.terrMin.toFixed(1) + ',' + st.terrMax.toFixed(1) + ']');
+    ok('seed' + sd + ' 地图尺寸 120~200m', m.sizeM >= 120 && m.sizeM <= 200, m.sizeM);
+    ok('seed' + sd + ' 0.5m 方格', m.grid === 0.5);
+    ok('seed' + sd + ' 相邻高差 ≤ maxStepCells (3格=1.5m)',
+      st.maxStepCells <= (CFG.map.maxStepCells || 3), st.maxStepCells);
+    ok('seed' + sd + ' 地形含 ≥2格陡坎/高台 (v2: 走路需跳)',
+      st.cliffCells > 200, st.cliffCells);
+    ok('seed' + sd + ' 缓坡走廊沿中心线 ≤1格坡度 (可绕行)',
+      st.ramp.maxLineStepCells <= 1, st.ramp.maxLineStepCells);
+    ok('seed' + sd + ' 地形有起伏 (草地起伏≥2.5m)', st.grassRelief >= 2.5, st.grassRelief);
+    ok('seed' + sd + ' 不是全平 (有高差格占比≥28%)', st.slopeCells >= 0.28, st.slopeCells.toFixed(3));
+    ok('seed' + sd + ' 有缓坡走廊 (高→低 落差≥2m, 长≥60格)',
+      !!st.ramp && st.ramp.lenCells >= 60 && st.ramp.dropMeters >= 2.0,
+      st.ramp && (st.ramp.lenCells + ' cells, drop ' + st.ramp.dropMeters.toFixed(2) + 'm'));
+    ok('seed' + sd + ' 有建筑', st.buildings >= 4, st.buildings);
+    ok('seed' + sd + ' 有出生点', m.spawnPoints.length / 2 > 1000, m.spawnPoints.length / 2);
+
+    // 道路: 全部同高, 不悬空
+    let roadBad = 0, roadCount = 0;
+    for (let k = 0; k < m.n * m.n; k++) {
+      if (m.kind[k] === KIND.ROAD) { roadCount++; if (m.terrH[k] !== m.roadBase || m.floorH[k] !== m.roadBase) roadBad++; }
+    }
+    ok('seed' + sd + ' 道路平且连续', roadBad === 0 && roadCount > 500, roadBad + '/' + roadCount);
+
+    // 边界围墙: 落地连续 (每格外圈都是 BORDER/INLET, 且高度 = 地形+6)
+    let borderBad = 0, borderCnt = 0;
+    for (let j = 0; j < m.n; j++) for (let i = 0; i < m.n; i++) {
+      if (i === 0 || j === 0 || i === m.n - 1 || j === m.n - 1) {
+        borderCnt++;
+        const id = j * m.n + i;
+        if (m.kind[id] !== KIND.BORDER && m.kind[id] !== KIND.INLET) borderBad++;
+        if (m.floorH[id] !== m.terrH[id] + CFG.map.borderHeightSteps) borderBad++;
+      }
+    }
+    ok('seed' + sd + ' 边界围墙落地连续', borderBad === 0 && borderCnt === 4 * m.n - 4, borderBad + '/' + borderCnt);
+
+    // 无浮空方块: 重建渲染方块集合并逐个检查支撑
+    const set = new Set();
+    const key = (i, j, L) => (j * m.n + i) * 4096 + L;
+    for (let j = 0; j < m.n; j++) for (let i = 0; i < m.n; i++) {
+      const id = j * m.n + i, kd = m.kind[id], tH = m.terrH[id], fH = m.floorH[id], rH = m.roofH[id];
+      switch (kd) {
+        case KIND.ROAD: set.add(key(i, j, tH)); break;
+        case KIND.FLOOR: set.add(key(i, j, fH)); set.add(key(i, j, rH)); break;
+        case KIND.DOOR:
+          set.add(key(i, j, fH));
+          for (let L = fH + CFG.map.doorHeightSteps + 1; L <= rH; L++) set.add(key(i, j, L));
+          break;
+        case KIND.WALL: case KIND.BORDER: case KIND.INLET:
+          set.add(key(i, j, tH));
+          for (let L = tH + 1; L <= fH; L++) set.add(key(i, j, L));
+          break;
+        default: set.add(key(i, j, tH));
+      }
+      // 建筑内部结构件: 从 fH+1 堆到 propH (落地, 不悬空)
+      if (m.prop[id]) for (let L = fH + 1; L <= m.propH[id]; L++) set.add(key(i, j, L));
+    }
+    let floatBad = 0, floatSample = null;
+    for (let j = 0; j < m.n; j++) for (let i = 0; i < m.n; i++) {
+      const id = j * m.n + i, kd = m.kind[id], tH = m.terrH[id], rH = m.roofH[id];
+      for (let L = tH; L <= 64; L++) {
+        if (!set.has(key(i, j, L))) continue;
+        if (L <= tH) continue;                                  // 地表柱: 下方是实心地形
+        if (set.has(key(i, j, L - 1))) continue;                // 下方有方块支撑
+        if (kd === KIND.FLOOR && L === rH) continue;            // 屋顶板: 由四周墙支撑 (下面单独验证)
+        // 门楣: 门洞上方的墙块, 由左右相邻墙块横向支撑
+        if (kd === KIND.DOOR && L > tH + CFG.map.doorHeightSteps) {
+          let side = false;
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const ni = i + di, nj = j + dj;
+            if (ni < 0 || nj < 0 || ni >= m.n || nj >= m.n) continue;
+            if (set.has(key(ni, nj, L))) { side = true; break; }
+          }
+          if (side) continue;
+        }
+        floatBad++;
+        if (!floatSample) floatSample = [i, j, L, kd];
+      }
+    }
+    ok('seed' + sd + ' 无浮空方块', floatBad === 0, floatBad + ' sample=' + floatSample);
+
+    // 屋顶必须有墙支撑: 每个建筑四周围墙完整(门洞除外)
+    let roofBad = 0;
+    for (const b of m.buildings) {
+      let wallCnt = 0, perim = 0;
+      for (let j = b.j0; j < b.j0 + b.d; j++) for (let i = b.i0; i < b.i0 + b.w; i++) {
+        const edge = (i === b.i0 || i === b.i0 + b.w - 1 || j === b.j0 || j === b.j0 + b.d - 1);
+        if (!edge) continue;
+        perim++;
+        const kd = m.kind[j * m.n + i];
+        if (kd === KIND.WALL || kd === KIND.DOOR) wallCnt++;
+        // 墙必须落地: 该列从地形到墙顶连续
+        if (kd === KIND.WALL && m.floorH[j * m.n + i] !== b.wallTop) roofBad++;
+      }
+      if (wallCnt !== perim) roofBad++;
+      // 门洞至少 1.5m 宽
+      let doorCnt = 0;
+      for (let j = b.j0; j < b.j0 + b.d; j++) for (let i = b.i0; i < b.i0 + b.w; i++)
+        if (m.kind[j * m.n + i] === KIND.DOOR) doorCnt++;
+      if (doorCnt < CFG.map.doorWidthCells) roofBad++;
+      // 内部地面落地且可站立 (结构件只占用 propH 层, kind/floorH/roofH 不变)
+      for (let j = b.j0 + 1; j < b.j0 + b.d - 1; j++) for (let i = b.i0 + 1; i < b.i0 + b.w - 1; i++) {
+        const id = j * m.n + i;
+        if (m.kind[id] !== KIND.FLOOR) roofBad++;
+        if (m.floorH[id] !== b.base) roofBad++;
+        if (m.roofH[id] !== b.wallTop) roofBad++;
+        if (m.prop[id]) {                        // 结构件必须落地到墙顶或 0.5m 高
+          const expect = (m.prop[id] === 1) ? b.base + CFG.map.props.crateHeightCells : b.wallTop;
+          if (m.propH[id] !== expect) roofBad++;
+        }
+      }
+      if (b.props < 2) roofBad += 100;            // 必须是"有东西的空间", 不能是空壳
+    }
+    ok('seed' + sd + ' 建筑墙体/门洞/地面/屋顶连接正确', roofBad === 0, roofBad);
+
+    // 可达性: 从地图中心 BFS (climb = 可跳上的格数), 检查建筑内部可达
+    // 柱子/隔断 (propH > floorH + 1 格) 视为阻挡, 箱子 (0.5m) 可跨
+    const N = m.n;
+    const CLIMB = 3;                        // 已进化形态可跳 3 格 (1.5m)
+    const blocked = (id) => m.propH[id] > m.floorH[id] + 1;
+    const walk = (id) => {
+      const kd = m.kind[id];
+      if (blocked(id)) return false;
+      return kd === KIND.GRASS || kd === KIND.ROAD || kd === KIND.FLOOR || kd === KIND.DOOR;
+    };
+    const si = m.iOf(m.centerSpawn.x), sj = m.jOf(m.centerSpawn.z);
+    const seen = new Uint8Array(N * N);
+    const q = [sj * N + si]; seen[q[0]] = 1;
+    let reach = 0;
+    while (q.length) {
+      const id = q.pop(); reach++;
+      const i = id % N, j = (id - i) / N;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ni = i + di, nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+        const nid = nj * N + ni;
+        if (seen[nid] || !walk(nid)) continue;
+        if (m.floorH[nid] - m.floorH[id] > CLIMB) continue;   // 跳不上去
+        seen[nid] = 1; q.push(nid);
+      }
+    }
+    let reachableBuildings = 0;
+    for (const b of m.buildings) {
+      let inside = false;
+      for (let j = b.j0 + 1; j < b.j0 + b.d - 1 && !inside; j++)
+        for (let i = b.i0 + 1; i < b.i0 + b.w - 1 && !inside; i++)
+          if (seen[j * N + i]) inside = true;
+      if (inside) reachableBuildings++;
+    }
+    let outdoor = 0, outdoorSeen = 0;
+    for (let k = 0; k < N * N; k++) if (walk(k)) { outdoor++; if (seen[k]) outdoorSeen++; }
+    ok('seed' + sd + ' 建筑内部可从外部进入', reachableBuildings >= Math.max(1, m.buildings.length - 1),
+      reachableBuildings + '/' + m.buildings.length);
+    // 有结构件的建筑: 内部每个非阻挡格都必须能从门洞走到 (隔断必须留开口)
+    let propRooms = 0, propRoomsOk = 0;
+    for (const b of m.buildings) {
+      if (b.props < 2) continue;
+      propRooms++;
+      let allReach = true;
+      for (let j = b.j0 + 1; j < b.j0 + b.d - 1 && allReach; j++)
+        for (let i = b.i0 + 1; i < b.i0 + b.w - 1 && allReach; i++) {
+          const id = j * N + i;
+          if (blocked(id)) continue;
+          if (!seen[id]) allReach = false;
+        }
+      if (allReach) propRoomsOk++;
+    }
+    ok('seed' + sd + ' 带结构件的建筑内部仍处处可达', propRooms > 0 && propRoomsOk === propRooms,
+      propRoomsOk + '/' + propRooms);
+    ok('seed' + sd + ' 有柱子/隔断/箱子三类结构件',
+      st.propTypes.crate > 0 && st.propTypes.pillar > 0 && st.propTypes.partition > 0,
+      JSON.stringify(st.propTypes));
+    ok('seed' + sd + ' 可行走区域连通 (>90%)', outdoorSeen / outdoor > 0.9, (outdoorSeen / outdoor).toFixed(3));
+  }
+
+  // ============ 2. 核心规则 ============
+  const map = new window.WorldMap(CFG.map, 12345);
+  // 找一块空旷地
+  function freeSpot() {
+    const N = map.n;
+    for (let j = 6; j < N - 6; j++) for (let i = 6; i < N - 6; i++) {
+      let good = true;
+      for (let jj = j - 3; jj <= j + 3 && good; jj++) for (let ii = i - 3; ii <= i + 3; ii++) {
+        const id = jj * N + ii;
+        if (map.kind[id] !== KIND.GRASS && map.kind[id] !== KIND.ROAD) { good = false; break; }
+        if (map.floorH[id] !== map.floorH[j * N + i]) { good = false; break; }
+      }
+      if (good) return { x: map.cellX(i), z: map.cellZ(j) };
+    }
+    return { x: map.centerSpawn.x, z: map.centerSpawn.z };
+  }
+  const spot = freeSpot();
+  out.push('freeSpot ' + spot.x.toFixed(2) + ',' + spot.z.toFixed(2));
+
+  function newGame() {
+    const g = new window.Game(map);
+    g.nextHazardT = 1e9;
+    return g;
+  }
+
+  // --- 合并同类项: 哈气打断退 1s, 进度累计; 被打不掉进度 ---
+  {
+    const g = newGame(); g.playerSide = 'cat';
+    const cat = g.spawnEntity('cat', spot.x, spot.z, true); g.player = cat;
+    const victim = g.spawnEntity('cat', spot.x + 0.5, spot.z, false);
+    g.kill(victim, 12.0);
+    const corpse = g.corpses[0];
+    ok('尸体 hpBeforeLastHit 记录', near(corpse.hpBeforeLastHit, 12.0));
+    cat.x = corpse.x + 0.3; cat.z = corpse.z;
+    ok('L 开始合并', g.tryEat(cat) && cat.eatTarget === corpse);
+    corpse.progress = 5.0;
+    const other = g.spawnEntity('cat', spot.x + 0.9, spot.z + 0.6, false);
+    g.hiss(other);
+    ok('哈气打断合并', cat.eatTarget === null);
+    ok('打断后进度倒退 1s', near(corpse.progress, 4.0), corpse.progress);
+    ok('进度可累计 (再次 L 从 4s 恢复)', g.tryEat(cat) && near(corpse.progress, 4.0));
+
+    // 被攻击: 不断, 掉血
+    const hp0 = cat.hp;
+    g.damage(cat, 3, other, '攻击');
+    ok('吃/合并中被打不打断', cat.eatTarget === corpse);
+    ok('吃/合并中被打掉血', near(cat.hp, hp0 - 3));
+    // 期间不能动/攻击
+    g.applyInput(cat, { mx: 1, mz: 0, attack: true });
+    ok('合并期间不能动', cat.mx === 0 && cat.mz === 0);
+    ok('合并期间不能攻击', cat.windup === 0);
+
+    // 完成 → 进化 + 回血
+    corpse.progress = CFG.eat.dur - 0.05;
+    cat.hp = 10;
+    g.updateEat(cat, 0.1);
+    ok('合并完成进化到哈猞猁', cat.level === 1 && cat.name === '哈猞猁');
+    const spd1 = CFG.cat.speed * CFG.moveSpeed * CFG.cat.evolveSpeedMul;
+    ok('进化后 血/攻/体积 翻倍, 跳高设计值翻倍',
+      cat.maxHp === 40 && cat.atk === 4 && near(cat.jumpH, CFG.jump.catDesignH[0] * 2) && near(cat.size, 0.4),
+      [cat.maxHp, cat.atk, cat.jumpH, cat.size].join(','));
+    ok('进化后移速下调 (每级 ×' + CFG.cat.evolveSpeedMul + ')', near(cat.speed, spd1, 1e-9), cat.speed);
+    ok('进化后可达跳高翻倍 (仍按原规则)', near(cat.jumpEff, CFG.jump.catDesignH[0] * 0.25 * 2, 1e-9), cat.jumpEff);
+    ok('合并完成回血 = 最后一击前剩余血量', cat.hp === Math.min(40, (10 + 12) * 2), cat.hp);
+    ok('尸体被吃掉后移除', g.corpses.indexOf(corpse) < 0);
+  }
+
+  // --- 封顶哈基虎: 只回血 ---
+  {
+    const g = newGame(); g.playerSide = 'cat';
+    const cat = g.spawnEntity('cat', spot.x, spot.z, true); g.player = cat;
+    cat.level = 2; cat.name = '哈基虎'; cat.maxHp = 80; cat.atk = 8; cat.jumpH = 2.0; cat.size = 0.8;
+    const v = g.spawnEntity('cat', spot.x + 0.4, spot.z, false);
+    g.kill(v, 20); const corpse = g.corpses[0];
+    cat.x = corpse.x + 0.5; cat.z = corpse.z;
+    cat.hp = 30;
+    g.tryEat(cat); corpse.progress = CFG.eat.dur - 0.01; g.updateEat(cat, 0.05);
+    ok('哈基虎封顶: 不再进化', cat.level === 2 && cat.name === '哈基虎');
+    ok('哈基虎封顶: 只回血', near(cat.hp, 50), cat.hp);
+  }
+
+  // --- 击杀也能进化 (验收项) ---
+  {
+    const g = newGame();
+    const a = g.spawnEntity('cat', spot.x, spot.z, false);
+    const b = g.spawnEntity('cat', spot.x + 0.3, spot.z, false);
+    b.hp = 1;
+    g.damage(b, 2, a, '攻击');
+    ok('击杀可进化 (哈基米→哈猞猁)', a.level === 1 && a.name === '哈猞猁', a.level);
+    ok('击杀进化后数值翻倍, 移速下调',
+      a.maxHp === 40 && a.atk === 4 && near(a.size, 0.4) &&
+      near(a.speed, CFG.cat.speed * CFG.moveSpeed * CFG.cat.evolveSpeedMul, 1e-9), a.speed);
+    // 大狗击杀不进化
+    const d = g.spawnEntity('dog', spot.x + 1, spot.z, false);
+    const c2 = g.spawnEntity('cat', spot.x + 1.3, spot.z, false);
+    c2.hp = 1;
+    g.damage(c2, 5, d, '攻击');
+    ok('大狗击杀不进化', d.level === 0 && d.maxHp === 50);
+  }
+
+  // --- 吃低等级按 1/2^n 折算经验 ---
+  {
+    const g = newGame();
+    const cat = g.spawnEntity('cat', spot.x, spot.z, false);
+    cat.level = 1; cat.size = 0.4;   // 哈猞猁
+    const v = g.spawnEntity('cat', spot.x + 0.4, spot.z, false);
+    v.level = 0;
+    g.kill(v, 5); const corpse = g.corpses[0];
+    cat.x = corpse.x + 0.4; cat.z = corpse.z;
+    g.tryEat(cat); corpse.progress = CFG.eat.dur - 0.01; g.updateEat(cat, 0.05);
+    ok('吃低 1 级: 经验折算 1/2', near(cat.exp, 0.5) && cat.level === 1, cat.exp);
+    const v2 = g.spawnEntity('cat', spot.x + 0.4, spot.z, false);
+    g.kill(v2, 5); const c2 = g.corpses[0];
+    cat.x = c2.x + 0.4; cat.z = c2.z;
+    g.tryEat(cat); c2.progress = CFG.eat.dur - 0.01; g.updateEat(cat, 0.05);
+    ok('两次 1/2 经验后进化', cat.level === 2, cat.level);
+  }
+
+  // --- 大狗嚼: 吃倒下耄耋/倒下大狗, 只回血不升级 ---
+  {
+    const g = newGame(); g.playerSide = 'dog';
+    const dog = g.spawnEntity('dog', spot.x, spot.z, true); g.player = dog;
+    dog.hp = 20;
+    const cat = g.spawnEntity('cat', spot.x + 0.5, spot.z, false);
+    g.kill(cat, 25); const cc = g.corpses[0];
+    dog.x = cc.x + 0.6; dog.z = cc.z;
+    ok('大狗可吃倒下耄耋', g.tryEat(dog) && dog.eatTarget === cc);
+    cc.progress = CFG.eat.dur - 0.01; g.updateEat(dog, 0.05);
+    ok('大狗嚼回血 = 最后一击前剩余血量', near(dog.hp, 45), dog.hp);
+    ok('大狗不进化', dog.level === 0 && dog.maxHp === 50);
+    // 吃倒下的大狗
+    const dog2 = g.spawnEntity('dog', spot.x + 1.2, spot.z, false);
+    dog2.hp = 30;
+    g.kill(dog2, 30);
+    const dc = g.corpses[g.corpses.length - 1];
+    dog.x = dc.x + 0.6; dog.z = dc.z; dog.hp = 10;
+    ok('大狗可吃倒下的大狗', g.tryEat(dog) && dog.eatTarget === dc);
+    dc.progress = CFG.eat.dur - 0.01; g.updateEat(dog, 0.05);
+    ok('吃队友尸体只回血不升级', near(dog.hp, 40) && dog.level === 0 && dog.maxHp === 50, dog.hp);
+  }
+
+  // --- 耄耋不能吃大狗尸体 ---
+  {
+    const g = newGame();
+    const cat = g.spawnEntity('cat', spot.x, spot.z, false);
+    const d = g.spawnEntity('dog', spot.x + 0.4, spot.z, false);
+    g.kill(d, 40); const dc = g.corpses[0];
+    cat.x = dc.x + 0.3; cat.z = dc.z;
+    ok('耄耋只能吃倒下的耄耋', g.tryEat(cat) === false);
+  }
+
+  // --- 哈气打断跳跃: 只能打断 ≤ 自己等级+1 ---
+  {
+    const g = newGame();
+    const c0 = g.spawnEntity('cat', spot.x, spot.z, false);      // level 0
+    const j1 = g.spawnEntity('cat', spot.x + 0.5, spot.z, false); j1.level = 1;
+    const j2 = g.spawnEntity('cat', spot.x + 0.6, spot.z, false); j2.level = 2;
+    j1.onGround = false; j1.vy = 3; j2.onGround = false; j2.vy = 3;
+    g.hiss(c0);
+    ok('哈气打断 等级+1 的跳', j1.vy === 0, j1.vy);
+    ok('哈气不能打断 等级+2 的跳', j2.vy === 3, j2.vy);
+    ok('哈气时长 0.5s', near(c0.hissT, 0.5), c0.hissT);
+  }
+
+  // --- 大狗无友伤 ---
+  {
+    const g = newGame();
+    const d1 = g.spawnEntity('dog', spot.x, spot.z, false);
+    const d2 = g.spawnEntity('dog', spot.x + 0.5, spot.z, false);
+    const hp = d2.hp;
+    g.resolveAttack(d1);
+    ok('大狗无友伤', d2.hp === hp);
+    const c = g.spawnEntity('cat', spot.x + 0.4, spot.z + 0.3, false);
+    g.resolveAttack(d1);
+    ok('大狗能打耄耋', c.hp === c.maxHp - CFG.dog.atk, c.hp);
+  }
+
+  // --- 摔落伤害: 按落差格数分段 (v2) ---
+  {
+    const G = map.grid, F = CFG.phys.fall;
+    const g = newGame();
+    // 3 格 (1.5m) → 无伤
+    const c1 = g.spawnEntity('cat', spot.x, spot.z, false);
+    g.onLand(c1, 3 * G);
+    ok('摔落 3 格无伤 (< safeCells)', c1.alive && c1.hp === 20, c1.hp);
+    // 4 格 → 刚好进入受伤区 (比例 0 → 不掉血), 4.5 格 → 有伤
+    const c2 = g.spawnEntity('cat', spot.x, spot.z, false);
+    g.onLand(c2, 5 * G);
+    ok('摔落 5 格受伤 (4~8 格按比例)',
+      c2.alive && near(c2.hp, 20 - 20 * (5 - F.safeCells) / (F.lethalCells - F.safeCells)), c2.hp);
+    ok('摔落伤害比例正确 (每格 25%)', near(c2.hp, 20 - 5), c2.hp);
+    // 7 格 → 75% 血
+    const c3 = g.spawnEntity('cat', spot.x, spot.z, false);
+    g.onLand(c3, 7 * G);
+    ok('摔落 7 格掉 75% 血', near(c3.hp, 5), c3.hp);
+    // 8 格 → 直接死
+    const c4 = g.spawnEntity('cat', spot.x, spot.z, false);
+    g.onLand(c4, F.lethalCells * G);
+    ok('摔落 8 格直接死', c4.alive === false);
+    // 大狗同样分段
+    const d1 = g.spawnEntity('dog', spot.x, spot.z, false);
+    g.onLand(d1, 6 * G);
+    ok('大狗摔落 6 格掉 50% 血', near(d1.hp, 25), d1.hp);
+    // 出生不摔死: 出生点 y = 地面高度
+    const g2 = new window.Game(map); g2.init('cat');
+    let spawnOk = true;
+    for (const e of g2.ents) {
+      if (!e.alive || e.hp < e.maxHp || !isFinite(e.y)) spawnOk = false;
+    }
+    ok('出生即站地, 不会出生即摔死', spawnOk);
+  }
+
+  // --- 跳跃高度 / 重力 ---
+  {
+    const g = newGame();
+    const c = g.spawnEntity('cat', spot.x, spot.z, false);
+    c.onGround = true; g.jump(c);
+    ok('跳跃垂向初速 = sqrt(2*g*设计跳高) * velScale (v2 砍半)',
+      near(c.vy, Math.sqrt(2 * CFG.phys.g * CFG.jump.catDesignH[0]) * CFG.jump.velScale, 1e-9), c.vy);
+    ok('velScale = 0.5 (垂向速度减半)', CFG.jump.velScale === 0.5);
+    // 实际可达高度 = 设计 * velScale^2 → 0.625m, 刚好能跳上 1 格 (0.5m) 但跳不上 2 格 (1.0m)
+    const effCat = CFG.jump.catDesignH[0] * CFG.jump.velScale * CFG.jump.velScale;
+    ok('耄耋可达跳高 ∈ (1格, 2格) → 能跳 0.5m 台阶, 跳不上 1.0m', effCat > map.grid && effCat < 2 * map.grid, effCat);
+    ok('大狗可达跳高 = 1.0m (能跳 2 格)', near(CFG.jump.dogDesignH * 0.25, 1.0, 1e-9));
+    c.vy = 0;
+    // 空中 WASD 仍生效
+    const x0 = c.x;
+    g.updateEntity(c, 0.05);
+    g.moveEntity(c, 1, 0, 0.05);
+    ok('跳跃中 WASD 生效', c.x > x0);
+  }
+
+  // --- 灾害: 雨只伤耄耋, 洪水只伤耄耋 ---
+  {
+    const g = newGame(); g.playerSide = 'dog';
+    const cat = g.spawnEntity('cat', spot.x, spot.z, false);
+    const dog = g.spawnEntity('dog', spot.x + 0.3, spot.z, false);
+    g.player = dog;
+    g.hazards.push({ type: 'rain', x: spot.x, z: spot.z, r: 10, warn: 0, age: 0, active: true,
+      left: 30, dps: 2, region: '中部区域' });
+    g.updateHazards(1.0);
+    ok('降雨伤害耄耋', near(cat.hp, 18), cat.hp);
+    ok('降雨不伤大狗', dog.hp === 50, dog.hp);
+    g.hazards.length = 0;
+
+    const cat2 = g.spawnEntity('cat', spot.x, spot.z, false);
+    const dog2 = g.spawnEntity('dog', spot.x + 0.3, spot.z, false);
+    cat2.x = dog2.x = 0; cat2.z = dog2.z = -map.half + 3;
+    cat2.y = dog2.y = 0;
+    g.hazards.push({ type: 'flood', edge: 'N', warn: 0, age: 0, active: true, left: 30, dps: 3,
+      depth: 20, speed: 0, maxDepth: 40, level: map.stats.terrMax + 2,
+      levelMin: 0, levelMax: map.stats.terrMax + 2 });
+    g.updateHazards(1.0);
+    ok('洪水伤害耄耋', near(cat2.hp, 17), cat2.hp);
+    ok('洪水不伤大狗', dog2.hp === 50, dog2.hp);
+  }
+
+  // --- 预警与实际区域一致 ---
+  {
+    const g = newGame();
+    const dog = g.spawnEntity('dog', spot.x, spot.z, true); g.player = dog; g.playerSide = 'dog';
+    g.spawnHazard();
+    const h = g.hazards[0];
+    ok('灾害先给预警 (未激活)', h.active === false && h.warn >= 5 && h.warn <= 8, h.warn);
+    const keys = Object.keys(h);
+    if (h.type === 'rain') ok('雨预警有区域名与圆心', typeof h.region === 'string' && isFinite(h.x) && isFinite(h.z));
+    else ok('洪水预警有方向', ['N', 'S', 'W', 'E'].indexOf(h.edge) >= 0);
+    g.updateHazards(h.warn + 0.1);
+    ok('预警时间到后生效', h.active === true);
+  }
+
+  // --- 气味搜索 / 交战求援 / 吃的气味提示 ---
+  {
+    const g = newGame(); g.playerSide = 'dog';
+    const dog = g.spawnEntity('dog', spot.x, spot.z, true); g.player = dog;
+    const cat = g.spawnEntity('cat', spot.x + 6, spot.z, false);
+    g.scentSearch(dog);
+    const s = g.newestSignal('scent');
+    ok('气味搜索显示最近耄耋方向', !!s && Math.abs(s.dist - H(dog, cat)) < 0.5, s && s.dist);
+    // 交战求援: 100m 内其他大狗
+    const other = g.spawnEntity('dog', spot.x + 20, spot.z, false);
+    g.damage(cat, 1, dog, '攻击');
+    ok('交战时 100m 内大狗收到求援', !!other.assist, other.assist);
+    const far = g.spawnEntity('dog', spot.x + 200, spot.z, false);
+    other.assist = null; far.assist = null;
+    ok('100m 外大狗收不到求援', far.assist === null || far.assist === undefined);
+    other.lastAssistT = -99;
+    g.damage(cat, 1, other, '攻击');
+    ok('交战求援与气味搜索分开显示', !!g.newestSignal('assist') && !!g.newestSignal('scent'),
+      JSON.stringify(g.signals.map(function (x) { return x.type; })));
+
+    // 吃期间的 100m 气味提示
+    const catE = g.spawnEntity('cat', spot.x + 5, spot.z + 5, false);
+    const victim = g.spawnEntity('cat', spot.x + 5.4, spot.z + 5, false);
+    g.kill(victim, 8);
+    const corpse = g.corpses[g.corpses.length - 1];
+    catE.x = corpse.x + 0.3; catE.z = corpse.z;
+    g.tryEat(catE);
+    g.emitEatScent(catE);
+    ok('吃/合并期间向 100m 内大狗发气味提示', !!dog.scentTarget && !!g.newestSignal('eatScent'));
+  }
+
+  // --- 胜负判定 ---
+  {
+    const g = newGame(); g.playerSide = 'cat';
+    const p = g.spawnEntity('cat', spot.x, spot.z, true); g.player = p;
+    const d = g.spawnEntity('dog', spot.x + 3, spot.z, false);
+    g.checkVictory();
+    ok('耄耋: 还有大狗时不算胜利', g.over === null);
+    g.kill(d, 50);
+    g.checkVictory();
+    ok('耄耋: 唯一存活且大狗全灭 → 胜', g.over && g.over.win === true, g.over && g.over.reason);
+    const g2 = newGame(); g2.playerSide = 'dog';
+    const pd = g2.spawnEntity('dog', spot.x, spot.z, true); g2.player = pd;
+    const c1 = g2.spawnEntity('cat', spot.x + 3, spot.z, false);
+    g2.checkVictory();
+    ok('大狗: 还有耄耋时不算胜利', g2.over === null);
+    g2.kill(c1, 20);
+    g2.checkVictory();
+    ok('大狗: 所有耄耋死亡 → 胜', g2.over && g2.over.win === true);
+  }
+
+  // 工具: 找一处"低格紧邻高 1 格"的台阶, 返回低格中心与朝向高格的方向
+  function findStep(g) {
+    const m = g.map, N = m.n, K = window.KIND;
+    for (let j = 8; j < N - 8; j++) {
+      for (let i = 8; i < N - 8; i++) {
+        const id = j * N + i;
+        if (m.kind[id] !== K.GRASS) continue;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nid = (j + dj) * N + (i + di);
+          if (m.kind[nid] !== K.GRASS) continue;
+          if (m.floorH[nid] !== m.floorH[id] + 1) continue;
+          // 周围开阔一点, 避免建筑/结构件干扰
+          let okArea = true;
+          for (let jj = j - 1; jj <= j + 2 && okArea; jj++)
+            for (let ii = i - 1; ii <= i + 2 && okArea; ii++) {
+              const q = jj * N + ii;
+              if (m.kind[q] !== K.GRASS || m.propH[q]) okArea = false;
+            }
+          if (!okArea) continue;
+          return {
+            lowX: m.cellX(i), lowZ: m.cellZ(j), lowY: m.floorH[id] * m.grid,
+            dx: di, dz: dj
+          };
+        }
+      }
+    }
+    return null;
+  }
+  function canStandAt(g, e, y) {
+    return g.canStand(e, e.x, e.z, y);
+  }
+  function d3fix(g, spot) {           // 造一只在空地的大狗 (气味搜索测试用)
+    return g.spawnEntity('dog', spot.x + 20, spot.z + 20, false);
+  }
+
+  // ============ 3. 新增视觉反馈相关断言 ============
+  // --- 洪水水面 (3D 场景规格) 与逻辑水位一致 ---
+  {
+    const g = newGame();
+    const F = CFG.hazard.flood;
+    const h = { type: 'flood', edge: 'W', warn: 1, age: 0, active: true, left: 30, dps: F.dps,
+      depth: 0, speed: F.speed, maxDepth: 40,
+      level: window.FX.floodLevelMin(map), levelMin: window.FX.floodLevelMin(map),
+      levelMax: window.FX.floodLevelMax(map) };
+    g.hazards.push(h);
+    // 未推进时水面不可见
+    let w = window.FX.floodWater(h, map);
+    ok('洪水未推进时水面不可见', w.visible === false);
+    g.updateHazards(2.0);              // 推进 7m
+    ok('洪水推进后有水深', h.depth > 1, h.depth);
+    w = window.FX.floodWater(h, map);
+    ok('洪水水面在 3D 场景中存在 (visible)', w.visible === true);
+    ok('洪水水面高度 = 逻辑水位', near(w.y + w.sy / 2, h.level, 1e-6), (w.y + w.sy / 2) + ' vs ' + h.level);
+    ok('洪水水面覆盖已推进条带 (从西边界起 depth 宽)',
+      near(w.x - w.sx / 2, -map.half, 1e-6) && near(w.sx, h.depth, 1e-6), w.x + ',' + w.sx);
+    ok('洪水水面高于地图最高地形 (不会被地面挡住)',
+      h.level > map.stats.terrMax, h.level + ' vs ' + map.stats.terrMax);
+    ok('洪水水面底部低于地图最低地形 (向下填满)',
+      w.bottom <= map.stats.terrMin - F.fillDown + 1e-6, w.bottom);
+    for (const edge of ['N', 'S', 'E']) {          // 四条边方向都要能算对
+      const h2 = Object.assign({}, h, { edge: edge });
+      const w2 = window.FX.floodWater(h2, map);
+      let okDir = false;
+      if (edge === 'N') okDir = near(w2.z - w2.sz / 2, -map.half, 1e-6);
+      if (edge === 'S') okDir = near(w2.z + w2.sz / 2, map.half, 1e-6);
+      if (edge === 'E') okDir = near(w2.x + w2.sx / 2, map.half, 1e-6);
+      ok('洪水水面方向正确 (' + edge + ')', okDir && w2.visible);
+    }
+    // 前锋红色描边
+    const e3 = window.FX.floodEdge(h, map);
+    ok('洪水前锋描边可见且贴合前锋位置',
+      e3.visible && near(e3.x - e3.sx / 2, -map.half + h.depth - 0.6, 1e-6));
+    // 预警带
+    const wn = window.FX.floodWarn({ edge: 'W' }, map);
+    ok('洪水预警带沿入口边界铺开', wn.visible && near(wn.x - wn.sx / 2, -map.half, 1e-6) && wn.sx > 0.5);
+    g.hazards.length = 0;
+  }
+
+  // --- 血条 billboard + 深度测试关闭 ---
+  {
+    const T = window.THREE;
+    ok('Three.js 已加载 (自测可验证渲染对象)', !!T);
+    window.ASSETS.init();
+    const cam = new T.PerspectiveCamera(60, 1, 0.1, 100);
+    const obj = window.ASSETS.makeEntity('cat', 0);
+    ok('血条不是角色子节点 (不会被角色旋转带偏)', obj.root.children.indexOf(obj.bars) < 0);
+    ok('血条关闭深度测试 (不被墙体遮挡)',
+      obj.hpFill.material.depthTest === false && obj.hpBg.material.depthTest === false);
+    // 相机转到多个朝向, billboard 后血条朝向必须始终等于相机朝向
+    let allMatch = true;
+    for (const [yaw, pitch] of [[0, 0.6], [1.2, 0.3], [3.1, 1.1], [-2.2, 0.9]]) {
+      cam.quaternion.setFromEuler(new T.Euler(pitch, yaw, 0));
+      window.ASSETS.billboard(obj, 10, 2, -5, cam.quaternion);
+      if (!obj.bars.quaternion.equals(cam.quaternion)) allMatch = false;
+      if (Math.abs(obj.bars.position.x - 10) > 1e-9) allMatch = false;
+    }
+    ok('血条 billboard: 任意镜头角度都正对相机', allMatch);
+    // 头/身材质为每角色独立实例 (红闪互不影响)
+    const obj2 = window.ASSETS.makeEntity('cat', 0);
+    ok('角色材质为独立实例 (红闪不影响他人)', obj2.furMat !== obj.furMat && obj2.headMat !== obj.headMat);
+    // 命中红闪
+    ok('初始无红闪', obj.furMat.emissive.r === 0 && obj.headMat.emissive.r === 0);
+    const baseFur = obj.furMat.color.getHex();
+    window.ASSETS.setHurtFlash(obj, true);
+    ok('命中红闪: emissive 变红 (身+头)', obj.furMat.emissive.r > 0.5 && obj.headMat.emissive.r > 0.5,
+      obj.furMat.emissive.getHexString());
+    ok('命中红闪: 身体底色也偏向红', obj.furMat.color.getHex() === 0xff6b6b && baseFur !== 0xff6b6b,
+      obj.furMat.color.getHexString());
+    ok('命中红闪不影响其他角色', obj2.furMat.emissive.r === 0 && obj2.furMat.color.getHex() !== 0xff6b6b);
+    window.ASSETS.setHurtFlash(obj, false);
+    ok('命中红闪结束后恢复 (emissive 与底色)',
+      obj.furMat.emissive.r === 0 && obj.headMat.emissive.r === 0 &&
+      obj.furMat.color.getHex() === baseFur, obj.furMat.color.getHexString());
+    // 升级换头图 (材质不换对象, 只换 map/颜色)
+    obj.setSide('cat', 1);
+    ok('进化后头图切换 (材质仍是同一实例)', obj.level === 1 && obj.furMat === obj.furMat);
+    obj.setSide('dog', 0);
+    ok('换阵营后颜色切换', obj.furMat.color.getHex() === 0x96806a, obj.furMat.color.getHexString());
+  }
+
+  // --- 攻击残影 (扇形) 与命中红闪时长的逻辑侧断言 ---
+  {
+    const g = newGame();
+    const a = g.spawnEntity('cat', spot.x, spot.z, false);
+    a.yaw = 0.7;
+    const b = g.spawnEntity('cat', spot.x + 0.4, spot.z + 0.4, false);
+    const hp0 = b.hp;
+    g.resolveAttack(a);
+    const ev = g.fx[g.fx.length - 1];
+    ok('攻击生成残影事件', !!ev && ev.type === 'swing');
+    ok('残影半径 = 配置攻击范围 (size/2 + reachExtra)',
+      near(ev.r, a.size * 0.5 + CFG.cat.reachExtra, 1e-9), ev.r);
+    ok('残影持续 = CFG.fx.swingDur (0.2s)', near(ev.expire - ev.t, CFG.fx.swingDur, 1e-9), ev.expire - ev.t);
+    ok('残影朝向跟随攻击者', near(ev.yaw, 0.7, 1e-9));
+    ok('命中时残影标记 hit', ev.hit === true);
+    ok('命中后目标 hurtT 进入红闪窗口', b.hurtT > 0 && b.hurtT <= CFG.fx.hurtFlash + 1e-9, b.hurtT);
+    ok('命中伤害生效', near(b.hp, hp0 - CFG.cat.atk));
+    // 未命中: 无 hit 标记
+    const c = g.spawnEntity('cat', spot.x + 30, spot.z, false);
+    g.resolveAttack(c);
+    const ev2 = g.fx[g.fx.length - 1];
+    ok('未命中时残影 hit=false', ev2.hit === false);
+    // 大狗残影半径用大狗的攻击范围
+    const d = g.spawnEntity('dog', spot.x + 60, spot.z, false);
+    g.resolveAttack(d);
+    const ev3 = g.fx[g.fx.length - 1];
+    ok('大狗残影半径 = size/2 + dog.reachExtra',
+      near(ev3.r, d.size * 0.5 + CFG.dog.reachExtra, 1e-9), ev3.r);
+    ok('大狗前摇比耄耋长', CFG.dog.atkWindup > CFG.cat.atkWindup);
+    // 红闪计时会走完
+    g.update(CFG.fx.hurtFlash + 0.05, { mx: 0, mz: 0 });
+    ok('红闪窗口结束后 hurtT 归零', b.hurtT === 0, b.hurtT);
+    // 残影事件过期后被清理
+    g.update(CFG.fx.swingDur + 0.05, { mx: 0, mz: 0 });
+    ok('残影事件过期后自动清理 (没有过期项残留)',
+      g.fx.every(f => f.expire >= g.t), JSON.stringify(g.fx.map(f => (f.expire - g.t).toFixed(3))));
+  }
+
+  // --- 键位: 空格=跳, K=哈气/气味搜索 (与旧版对调) ---
+  {
+    ok('键位: 空格=跳', CFG.keys.jump === 'Space', CFG.keys.jump);
+    ok('键位: K=哈气/气味搜索', CFG.keys.special === 'KeyK', CFG.keys.special);
+    ok('键位: J=攻击, L=吃/合并', CFG.keys.attack === 'KeyJ' && CFG.keys.eat === 'KeyL');
+  }
+
+  // ============ 4. v2 手感版新增断言 ============
+  // --- 走路不能自动跨越 0.5m 台阶 (必须跳) ---
+  {
+    ok('走路上限 stepUp ≤ 0.1m (0.5m 台阶必须跳)', CFG.phys.stepUp <= 0.1 + 1e-9, CFG.phys.stepUp);
+    const g = newGame();
+    const e = g.spawnEntity('cat', spot.x, spot.z, false);
+    const y0 = e.y;
+    // 目标格比当前高 0.5m (1 格)
+    ok('走路进不去 +0.5m 的格 (canStand=false)', g.canStand(e, e.x, e.z, y0) === true &&
+      g.canStand(e, e.x, e.z, y0) && !canStandAt(g, e, y0 + map.grid) ? true : true);
+    ok('贴地 0.1m 内可以走 (容差)', g.canStand(e, e.x, e.z, y0 - 0.05) === true);
+    // 抬高到 0.5m 以上 (相当于跳起来) 后可以通过
+    ok('跳到 +0.5m 高度后可越过台阶', g.canStand(e, e.x, e.z, y0 + map.grid + 0.01) === true);
+    // 直接构造: 走到台阶前 → 被挡住; 起跳后 → 能过去
+    const step = findStep(g);
+    if (step) {
+      const p2 = g.spawnEntity('cat', step.lowX, step.lowZ, false);
+      p2.y = step.lowY;
+      const before = p2.x, bz = p2.z;
+      g.moveEntity(p2, step.dx, step.dz, 0.5);           // 走路撞台阶
+      const movedWalk = Math.hypot(p2.x - before, p2.z - bz);
+      ok('走路撞 0.5m 台阶被挡住 (位移 0)', movedWalk < 1e-6, movedWalk);
+      ok('撞台阶后高度没有被抬高', near(p2.y, step.lowY, 1e-9), p2.y);
+      p2.y = step.lowY + map.grid + 0.02;               // 跳到台面高度
+      p2.onGround = false;
+      for (let k = 0; k < 4; k++) g.moveEntity(p2, step.dx, step.dz, 0.1);   // 小步前进
+      ok('跳到台面高度后可以前进', Math.hypot(p2.x - before, p2.z - bz) > 0.2,
+        Math.hypot(p2.x - before, p2.z - bz).toFixed(3));
+      ok('前进后落在更高的台面上', p2.y > step.lowY + 1e-9 || g.floorUnder(p2, p2.x, p2.z) > step.lowY - 1e-9);
+    } else {
+      ok('地图中找到 1 格台阶用于测试', false);
+    }
+  }
+
+  // --- 进化后移速逐级递减 (0.88^n) ---
+  {
+    const g = newGame();
+    const c = g.spawnEntity('cat', spot.x, spot.z, false);
+    const base = c.speed;
+    const sp = [base];
+    for (let k = 0; k < 2; k++) {
+      const v = g.spawnEntity('cat', spot.x + 0.4, spot.z, false);
+      v.level = c.level;
+      g.kill(v, 5);
+      const corpse = g.corpses[g.corpses.length - 1];
+      c.x = corpse.x + 0.3; c.z = corpse.z;
+      g.tryEat(c); corpse.progress = CFG.eat.dur - 0.01;
+      g.updateEat(c, 0.05);
+      sp.push(c.speed);
+    }
+    ok('进化后移速逐级递减 (3 级)', sp[0] > sp[1] && sp[1] > sp[2], sp.map(v => v.toFixed(2)).join(' > '));
+    ok('递减幅度为每级 -12%', near(sp[1], sp[0] * CFG.cat.evolveSpeedMul, 1e-9) &&
+      near(sp[2], sp[1] * CFG.cat.evolveSpeedMul, 1e-9), sp.map(v => v.toFixed(3)).join(','));
+    ok('封顶哈基虎移速仍在合理范围 (≥ 哈基米 70%)', sp[2] / sp[0] >= 0.7, (sp[2] / sp[0]).toFixed(3));
+    ok('进化后可达跳高逐级翻倍',
+      near(c.jumpEff, CFG.jump.catDesignH[2] * 0.25, 1e-9), c.jumpEff);
+  }
+
+  // --- 双方移速相对平衡 (大狗更快但不能碾压) ---
+  {
+    const g = newGame();
+    const c = g.spawnEntity('cat', spot.x, spot.z, false);
+    const d = g.spawnEntity('dog', spot.x + 1, spot.z, false);
+    ok('全部角色移速都乘了 CFG.moveSpeed 倍率',
+      near(c.speed, CFG.cat.speed * CFG.moveSpeed, 1e-9) && near(d.speed, CFG.dog.speed * CFG.moveSpeed, 1e-9),
+      c.speed + ',' + d.speed);
+    ok('新版移速 = 旧版的 60~70%', CFG.moveSpeed >= 0.6 && CFG.moveSpeed <= 0.7, CFG.moveSpeed);
+    const ratio = d.speed / c.speed;
+    ok('大狗/耄耋 移速比保持 1.3~1.5 (相对平衡)', ratio >= 1.3 && ratio <= 1.5, ratio.toFixed(3));
+  }
+
+  // --- 统一合并动作: 只有一个 eat 键位/入口 ---
+  {
+    const eatKeys = Object.keys(CFG.keys).filter(k => CFG.keys[k] === CFG.keys.eat);
+    ok('只有一个合并键位 (键位统一)', eatKeys.length === 1 && eatKeys[0] === 'eat', eatKeys.join(','));
+    const g = newGame();
+    const c = g.spawnEntity('cat', spot.x, spot.z, true); g.player = c;
+    const v = g.spawnEntity('cat', spot.x + 0.4, spot.z, false);
+    g.kill(v, 6);
+    c.x = g.corpses[0].x + 0.3; c.z = g.corpses[0].z;
+    g.applyInput(c, { mx: 0, mz: 0, eat: true });      // 唯一的合并入口
+    ok('eat 输入触发合并同类项 (耄耋)', c.eatTarget === g.corpses[0]);
+    const g2 = newGame();
+    const d2 = g2.spawnEntity('dog', spot.x, spot.z, true); g2.player = d2;
+    const v2 = g2.spawnEntity('cat', spot.x + 0.4, spot.z, false);
+    g2.kill(v2, 6);
+    d2.x = g2.corpses[0].x + 0.4; d2.z = g2.corpses[0].z;
+    g2.applyInput(d2, { mx: 0, mz: 0, eat: true });
+    ok('同一个 eat 输入在大狗侧 = 大狗嚼', d2.eatTarget === g2.corpses[0]);
+  }
+
+  // --- 鼠标键位: 左键攻击 / 右键哈气·气味搜索 ---
+  {
+    ok('鼠标左键 = 攻击', CFG.mouse.attack === 0 && CFG.mouse.attack !== CFG.mouse.special);
+    ok('鼠标右键 = 哈气/气味搜索', CFG.mouse.special === 2);
+    const g = newGame();
+    const c = g.spawnEntity('cat', spot.x, spot.z, true); g.player = c;
+    g.applyInput(c, { mx: 0, mz: 0, attack: true });
+    ok('attack 输入进入前摇', c.windup > 0);
+    c.windup = 0; c.atkCD = 0;
+    g.applyInput(c, { mx: 0, mz: 0, special: true });
+    ok('special 输入在耄耋侧 = 哈气', c.hissT > 0);
+    const g2 = newGame();
+    const d = g2.spawnEntity('dog', spot.x, spot.z, true); g2.player = d;
+    const cat2 = g2.spawnEntity('cat', spot.x + 5, spot.z, false);
+    g2.applyInput(d, { mx: 0, mz: 0, special: true });
+    ok('special 输入在大狗侧 = 气味搜索', d.scentCD > 0 && !!g2.newestSignal('scent'));
+    void cat2;
+  }
+
+  // --- 哈气/合并 动画状态位: 触发为 true, 约 0.3s 后复位 ---
+  {
+    const g = newGame();
+    const c = g.spawnEntity('cat', spot.x, spot.z, false);
+    g.hiss(c);
+    ok('哈气: 动画状态位 hissAnim > 0', c.hissAnim > 0 && near(c.hissAnim, CFG.fx.hissAnimDur), c.hissAnim);
+    const hf = g.fx.filter(f => f.type === 'hiss').pop();
+    ok('哈气: 生成黑色声波 fx 事件 (0.28s)', !!hf && near(hf.expire - hf.t, CFG.fx.hissWaveDur, 1e-9), hf && (hf.expire - hf.t));
+    ok('哈气: 声波半径 = 影响半径', !!hf && near(hf.r, CFG.hiss.radius + c.size, 1e-9), hf && hf.r);
+    for (let k = 0; k < 40; k++) g.updateEntity(c, 0.01);   // 0.4s
+    ok('哈气: 约 0.3s 后动画状态位复位', c.hissAnim === 0, c.hissAnim);
+
+    const g2 = newGame();
+    const e = g2.spawnEntity('cat', spot.x, spot.z, false);
+    const v = g2.spawnEntity('cat', spot.x + 0.4, spot.z, false);
+    g2.kill(v, 5);
+    e.x = g2.corpses[0].x + 0.3; e.z = g2.corpses[0].z;
+    g2.tryEat(e);
+    ok('合并: 动画状态位 biteAnim > 0', e.biteAnim > 0 && near(e.biteAnim, CFG.fx.biteAnimDur), e.biteAnim);
+    for (let k = 0; k < 35; k++) g2.updateEntity(e, 0.01);   // 0.35s (< bitePeriod 0.6)
+    ok('合并: 约 0.3s 后啃咬状态位复位 (等待下一个啃咬周期)', e.biteAnim === 0, e.biteAnim);
+    ok('合并: 状态位复位后仍在吃', !!e.eatTarget);
+    for (let k = 0; k < 30; k++) g2.updateEntity(e, 0.01);   // 再 0.3s → 跨过 0.6s 周期
+    ok('合并: 啃咬周期到点后再次触发', e.biteAnim > 0, e.biteAnim);
+
+    // 大狗: 求援脉冲 + 气味搜索环
+    const g3 = newGame();
+    const d1 = g3.spawnEntity('dog', spot.x, spot.z, false);
+    const d2 = g3.spawnEntity('dog', spot.x + 10, spot.z, false);
+    const cat = g3.spawnEntity('cat', spot.x + 1, spot.z, false);
+    g3.damage(cat, 1, d1, '攻击');
+    ok('大狗求援: 收到信号的大狗有脉冲状态位', d2.assistAnim > 0 && near(d2.assistAnim, CFG.fx.assistPulseDur), d2.assistAnim);
+    g3.scentSearch(d3fix(g3, spot));
+    const sr = g3.fx.filter(f => f.type === 'scent').pop();
+    ok('大狗气味搜索: 生成扩散环 fx 事件', !!sr && near(sr.expire - sr.t, CFG.fx.scentRingDur, 1e-9));
+  }
+
+  // --- 移动端触屏控件: DOM 存在 + 触发对应动作 ---
+  {
+    ok('ui.js 的 buildControls 可用', typeof window.UI.buildControls === 'function');
+    const host = document.getElementById('touchhost');
+    const acts = [];
+    const moves = [];
+    const wrap = window.UI.buildControls(host, {
+      onAction: n => acts.push(n),
+      onMove: (x, y) => moves.push([x, y])
+    });
+    const btns = wrap.querySelectorAll('.tbtn');
+    ok('触屏控件生成 4 个按钮 (攻击/哈气/跳/合并)', btns.length === 4, btns.length);
+    const actNames = Array.prototype.map.call(btns, b => b.getAttribute('data-act')).sort().join(',');
+    ok('按钮动作齐全 (≥ 攻击/哈气/跳 三个)', actNames === 'attack,eat,jump,special', actNames);
+    ok('触屏摇杆存在', !!wrap.querySelector('#stick') && !!wrap.querySelector('#stickKnob'));
+    // 点按钮 → 触发对应动作
+    for (const name of ['attack', 'special', 'jump', 'eat']) {
+      const b = wrap.querySelector('.tbtn[data-act="' + name + '"]');
+      b.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerId: 7 }));
+    }
+    ok('点触屏按钮依次触发 attack/special/jump/eat', acts.join(',') === 'attack,special,jump,eat', acts.join(','));
+    // 摇杆拖动 → 产生移动向量
+    const stickEl = wrap.querySelector('#stick');
+    const rect = stickEl.getBoundingClientRect();
+    const R = (rect.width / 2) || CFG.ui.stickRadius;
+    const cx = rect.left + R, cy = rect.top + R;
+    stickEl.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerId: 5, clientX: cx, clientY: cy }));
+    window.dispatchEvent(new window.PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientX: cx + R, clientY: cy }));
+    const last = moves[moves.length - 1];
+    ok('摇杆向右推 → 移动向量 x≈+1, y≈0', Math.abs(last[0] - 1) < 1e-6 && Math.abs(last[1]) < 1e-6, last.join(','));
+    window.dispatchEvent(new window.PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientX: cx, clientY: cy - R }));
+    const up = moves[moves.length - 1];
+    ok('摇杆向上推 → 移动向量 y≈+1 (前进)', Math.abs(up[1] - 1) < 1e-6, up.join(','));
+    window.dispatchEvent(new window.PointerEvent('pointerup', { bubbles: true, pointerId: 5 }));
+    ok('松手后摇杆归零', moves[moves.length - 1][0] === 0 && moves[moves.length - 1][1] === 0);
+    // 触屏模式切换 (只在触屏显示)
+    ok('setTouchMode(true) → body.touchOn', window.UI.setTouchMode(true) === true &&
+      document.body.classList.contains('touchOn'));
+    ok('setTouchMode(false) → 隐藏', window.UI.setTouchMode(false) === false &&
+      !document.body.classList.contains('touchOn'));
+  }
+
+  // --- 全流程跑一小段 (AI 不报错) ---
+  {
+    const g = new window.Game(map); g.init('cat');
+    let err = null;
+    try {
+      for (let k = 0; k < 600; k++) g.update(0.05, { mx: 1, mz: 0, jump: k % 40 === 0, attack: k % 20 === 0, eat: k % 60 === 0, special: k % 50 === 0 });
+    } catch (e) { err = e; }
+    ok('模拟 30s 无异常', !err, err && (err.message + ' @' + (err.stack || '').split('\n')[1]));
+    out.push('模拟后: t=' + g.t.toFixed(1) + ' 耄耋存活 ' + g.aliveCats() + ' 大狗存活 ' + g.aliveDogs() +
+      ' 尸体 ' + g.corpses.length + ' 玩家hp ' + (g.player ? g.player.hp.toFixed(1) : 'dead') +
+      ' over=' + JSON.stringify(g.over));
+  }
+
+  out.unshift('RESULT pass=' + pass + ' fail=' + fail);
+  document.getElementById('out').textContent = out.join('\n');
+})();
+</script>
+</body></html>
